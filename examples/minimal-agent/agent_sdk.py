@@ -104,11 +104,15 @@ def run_agent_sdk(
             messages=messages,
         )
 
-        if response.stop_reason == "end_turn":
-            for block in response.content:
-                if block.type == "text":
-                    return block.text
-            return "(no text in response)"
+        if response.stop_reason != "tool_use":
+            text = "\n".join(
+                block.text for block in response.content if block.type == "text"
+            )
+            if text:
+                return text
+            if response.stop_reason == "end_turn":
+                return "(no text in response)"
+            return f"[stopped: {response.stop_reason}]"
 
         # stop_reason == "tool_use": execute each tool call and collect results
         tool_results = []
@@ -122,10 +126,13 @@ def run_agent_sdk(
             if tool_name in TOOLS:
                 try:
                     result = str(TOOLS[tool_name]["fn"](**tool_input))
-                except Exception as exc:  # noqa: BLE001
+                    is_error = False
+                except Exception as exc:
                     result = f"[error: {exc}]"
+                    is_error = True
             else:
                 result = f"[unknown tool: {tool_name!r}]"
+                is_error = True
 
             if verbose:
                 print(f"  step {step}: {tool_name}({tool_input}) -> {result}")
@@ -135,12 +142,15 @@ def run_agent_sdk(
                     "type": "tool_result",
                     "tool_use_id": block.id,
                     "content": result,
+                    "is_error": is_error,
                 }
             )
 
+        if not tool_results:
+            return "[tool_use response contained no client tool calls]"
+
         messages.append({"role": "assistant", "content": response.content})
-        if tool_results:
-            messages.append({"role": "user", "content": tool_results})
+        messages.append({"role": "user", "content": tool_results})
 
     return "[max steps reached]"
 
@@ -152,7 +162,7 @@ def run_agent_sdk(
 
 def main() -> None:
     try:
-        import anthropic  # noqa: PLC0415
+        import anthropic
     except ImportError:
         print(
             "anthropic package not found.\n"

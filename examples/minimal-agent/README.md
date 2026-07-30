@@ -103,6 +103,11 @@ def run_agent_sdk(question: str, client: Any, *, verbose: bool = True) -> str:
     messages = [{"role": "user", "content": question}]
     for step in range(1, MAX_STEPS + 1):
         response = client.messages.create(model=..., tools=TOOL_DEFS, messages=messages)
-        if response.stop_reason == "end_turn":
-            return response.content[0].text
-        # 执行工具，将结果追加到 messages，继续循环
+        if response.stop_reason != "tool_use":
+            text = "\n".join(block.text for block in response.content if block.type == "text")
+            return text or f"[stopped: {response.stop_reason}]"
+        # 执行全部 tool_use；失败结果标记 is_error=true
+        # 将 assistant 内容和 user/tool_result 追加到 messages 后继续循环
+```
+
+循环只在 `stop_reason == "tool_use"` 时继续；`end_turn`、`max_tokens`、`stop_sequence` 或拒绝等其他停止原因都会立即返回，避免构造无效的连续 assistant 消息。工具异常和未知工具会在 `tool_result` 中设置 `is_error: true`。

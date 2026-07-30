@@ -24,7 +24,7 @@ AgentDive does not pursue heap linking, nor does it simply sort by star number. 
 
 ## Current status
 
-It is currently in the early public preparation, first batch of samples and quality governance construction stages, and the main branch is `main`. This warehouse has collected 8 high-star AI Agent related projects and generated the first round of project deep dive, diagrams, Learning Todo List and learning notes skeleton; however, most of these projects are still in `analyzing` status and have not yet formed complete `study-ready` samples.
+The repository is currently in the early public-preparation, first-sample, and quality-governance stage, and the main branch is `main`. It has collected 9 high-star AI Agent projects and generated an initial round of project analyses, diagrams, Learning Todo Lists, and learning-note structures. Most projects remain in `analyzing` status and are not yet complete `study-ready` samples.
 
 Unless `evidence.md` in the project directory clearly records real running, testing or source code verification evidence, do not understand "generated documents" as "run through the project". The current optimization focus is to unify metadata, complete evidence files, correct the drift in the number of learning tasks, and establish a learning closed loop that can be continuously executed by the AI ​​Agent.
 
@@ -55,7 +55,7 @@ collect command example:
 | `projects/` | Collect project deep dive data by category |
 | `learning-notes/` | Personal learning notes isolated by project |
 | `comparisons/` | Cross-project and ecological comparison |
-| `examples/` | Follow-up example project planning |
+| `examples/` | Runnable Agent, tool-calling, RAG, and MCP-style examples, plus future integration plans |
 | `assets/` | AgentDive's own diagrams and public materials |
 | `scripts/` | Lightweight process description and subsequent automation entry |
 | `PROJECTS.md` | Item collect index |

@@ -191,6 +191,11 @@ def test_retrieve_top_k_larger_than_corpus():
     assert len(results) == 1
 
 
+def test_retrieve_rejects_negative_top_k():
+    with pytest.raises(ValueError, match="top_k must be non-negative"):
+        retrieve("agent", embed_corpus(DEFAULT_CHUNKS), top_k=-1)
+
+
 # ---------------------------------------------------------------------------
 # generate
 # ---------------------------------------------------------------------------

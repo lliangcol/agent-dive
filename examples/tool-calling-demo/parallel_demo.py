@@ -43,7 +43,7 @@ ToolRegistry = _demo_mod.ToolRegistry
 # ---------------------------------------------------------------------------
 
 def dispatch_parallel(
-    registry: "ToolRegistry",
+    registry: ToolRegistry,
     calls: list[tuple[str, dict[str, Any]]],
     *,
     max_workers: int = 4,

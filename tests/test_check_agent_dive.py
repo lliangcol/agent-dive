@@ -22,6 +22,10 @@ check_todo_table = _mod.check_todo_table
 count_todo_tasks = _mod.count_todo_tasks
 load_json = _mod.load_json
 check_placeholders = _mod.check_placeholders
+check_markdown_fences = _mod.check_markdown_fences
+check_bilingual_indexes = _mod.check_bilingual_indexes
+check_unindexed_directories = _mod.check_unindexed_directories
+check_summary_project_counts = _mod.check_summary_project_counts
 parse_projects_index = _mod.parse_projects_index
 parse_learning_progress = _mod.parse_learning_progress
 
@@ -151,6 +155,13 @@ def test_load_json_friendly_error_has_location(tmp_path):
     assert "bad.json" in msg or "invalid JSON" in msg
 
 
+def test_load_json_requires_top_level_object(tmp_path):
+    f = tmp_path / "bad.json"
+    f.write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="top-level JSON value must be an object"):
+        load_json(f)
+
+
 # ---------------------------------------------------------------------------
 # check_placeholders
 # ---------------------------------------------------------------------------
@@ -266,6 +277,15 @@ def test_parse_projects_index_skips_non_github(tmp_path, monkeypatch):
     assert parse_projects_index() == []
 
 
+def test_parse_projects_index_skips_malformed_github_path(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    malformed = _PROJECTS_ROW.replace("https://github.com/owner/repo", "https://github.com/owner")
+    (tmp_path / "PROJECTS.md").write_text(
+        "# Projects\n\n" + _PROJECTS_HEADER + malformed, encoding="utf-8"
+    )
+    assert parse_projects_index() == []
+
+
 def test_parse_projects_index_stops_at_next_section(tmp_path, monkeypatch):
     monkeypatch.setattr(_mod, "ROOT", tmp_path)
     content = (
@@ -333,7 +353,7 @@ def _valid_meta(project_id: str, name: str, category: str, github_url: str) -> d
         "category": category,
         "collect_level": "Level A",
         "status": "analyzing",
-        "source_snapshot": {"commit": "abc123"},
+        "source_snapshot": {"commit": "a" * 40},
         "verification": {
             "runtime_status": "not_run",
             "tests_status": "not_run",
@@ -482,6 +502,20 @@ def test_check_project_invalid_meta_status(tmp_path, monkeypatch):
     row["status"] = "invalid-status"
     errors = _mod.check_project(row, learning_row)
     assert any("invalid meta status" in e for e in errors)
+
+
+def test_check_project_non_string_statuses_are_validation_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    project_dir, notes_dir, row, learning_row = _make_full_project(tmp_path)
+    meta = json.loads((project_dir / "meta.json").read_text(encoding="utf-8"))
+    progress = json.loads((notes_dir / "progress.json").read_text(encoding="utf-8"))
+    meta["status"] = []
+    progress["status"] = []
+    (project_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    (notes_dir / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("invalid meta status []" in error for error in errors)
+    assert any("invalid progress status []" in error for error in errors)
 
 
 def test_check_project_invalid_progress_status(tmp_path, monkeypatch):
@@ -746,6 +780,28 @@ def test_check_project_source_snapshot_missing_commit(tmp_path, monkeypatch):
     assert any("source_snapshot.commit missing" in e for e in errors)
 
 
+def test_check_project_source_snapshot_rejects_non_sha(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    project_dir, _, row, learning_row = _make_full_project(tmp_path)
+    meta = json.loads((project_dir / "meta.json").read_text(encoding="utf-8"))
+    meta["source_snapshot"]["commit"] = "NOT-A-SHA"
+    (project_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("40-character lowercase SHA" in e for e in errors)
+
+
+def test_check_project_nested_metadata_must_be_objects(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    project_dir, _, row, learning_row = _make_full_project(tmp_path)
+    meta = json.loads((project_dir / "meta.json").read_text(encoding="utf-8"))
+    meta["verification"] = []
+    meta["evidence"] = []
+    (project_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("verification must be an object" in e for e in errors)
+    assert any("evidence must be an object" in e for e in errors)
+
+
 def test_check_project_invalid_verification_value(tmp_path, monkeypatch):
     monkeypatch.setattr(_mod, "ROOT", tmp_path)
     project_dir, _, row, learning_row = _make_full_project(tmp_path)
@@ -754,6 +810,18 @@ def test_check_project_invalid_verification_value(tmp_path, monkeypatch):
     (project_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
     errors = _mod.check_project(row, learning_row)
     assert any("invalid verification.runtime_status" in e for e in errors)
+
+
+def test_check_project_non_string_verification_value_is_validation_error(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    project_dir, _, row, learning_row = _make_full_project(tmp_path)
+    meta = json.loads((project_dir / "meta.json").read_text(encoding="utf-8"))
+    meta["verification"]["runtime_status"] = []
+    (project_dir / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("invalid verification.runtime_status []" in error for error in errors)
 
 
 def test_check_project_evidence_file_mismatch_in_meta(tmp_path, monkeypatch):
@@ -816,6 +884,109 @@ def test_check_project_evidence_missing_not_run_text(tmp_path, monkeypatch):
     )
     errors = _mod.check_project(row, learning_row)
     assert any("runtime_status is not_run but evidence.md does not say not_run" in e for e in errors)
+
+
+def test_check_project_not_started_requires_zero_completed_tasks(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    _, notes_dir, row, learning_row = _make_full_project(tmp_path)
+    progress = json.loads((notes_dir / "progress.json").read_text(encoding="utf-8"))
+    progress["status"] = "not_started"
+    (notes_dir / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("not_started requires zero completed tasks" in e for e in errors)
+
+
+def test_check_project_completed_requires_all_tasks_done(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    _, notes_dir, row, learning_row = _make_full_project(tmp_path)
+    progress = json.loads((notes_dir / "progress.json").read_text(encoding="utf-8"))
+    progress["status"] = "completed"
+    (notes_dir / "progress.json").write_text(json.dumps(progress), encoding="utf-8")
+    errors = _mod.check_project(row, learning_row)
+    assert any("completed requires all tasks completed" in e for e in errors)
+
+
+# ---------------------------------------------------------------------------
+# Repository-wide consistency helpers
+# ---------------------------------------------------------------------------
+
+def test_markdown_fences_detect_unclosed_and_ignore_docs(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "README.md").write_text("# Demo\n\n~~~python\nprint('x')\n", encoding="utf-8")
+    docs = tmp_path / "docs"
+    docs.mkdir()
+    (docs / "source.md").write_text("```\nimmutable source\n", encoding="utf-8")
+    cache = tmp_path / ".cache"
+    cache.mkdir()
+    (cache / "third-party.md").write_text("```\nignored cache\n", encoding="utf-8")
+    errors = check_markdown_fences()
+    assert errors == ["README.md:3: unclosed fenced code block"]
+
+
+def test_markdown_fences_accept_balanced_blocks(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "README.md").write_text("````python\nprint('x')\n````\n", encoding="utf-8")
+    assert check_markdown_fences() == []
+
+
+def test_markdown_structure_rejects_heading_without_space(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "README.md").write_text("#Broken heading\n", encoding="utf-8")
+    assert check_markdown_fences() == [
+        "README.md:1: ATX heading requires a space after #"
+    ]
+
+
+def test_bilingual_indexes_report_missing_rows(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "PROJECTS.en.md").write_text("# Projects\n", encoding="utf-8")
+    (tmp_path / "LEARNING_PROGRESS.en.md").write_text("# Progress\n", encoding="utf-8")
+    rows = [{
+        "project_id": "owner__repo",
+        "github_url": "https://github.com/owner/repo",
+    }]
+    errors = check_bilingual_indexes(rows)
+    assert "owner__repo: missing PROJECTS.en.md row" in errors
+    assert "owner__repo: missing LEARNING_PROGRESS.en.md row" in errors
+
+
+def test_unindexed_directories_are_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "projects" / "cat" / "known__repo").mkdir(parents=True)
+    (tmp_path / "projects" / "cat" / "ghost__repo").mkdir(parents=True)
+    (tmp_path / "learning-notes" / "ghost__repo").mkdir(parents=True)
+    rows = [{"category": "cat", "project_id": "known__repo"}]
+    errors = check_unindexed_directories(rows)
+    assert len(errors) == 2
+    assert all("no PROJECTS.md entry" in error for error in errors)
+
+
+def test_duplicate_project_id_in_wrong_category_is_unindexed(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "projects" / "right" / "owner__repo").mkdir(parents=True)
+    (tmp_path / "projects" / "wrong" / "owner__repo").mkdir(parents=True)
+    rows = [{"category": "right", "project_id": "owner__repo"}]
+    errors = check_unindexed_directories(rows)
+    assert errors == [
+        "projects/wrong/owner__repo: directory has no PROJECTS.md entry"
+    ]
+
+
+def test_summary_project_count_mismatch_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    (tmp_path / "README.md").write_text("本仓库已经收录 8 个项目。\n", encoding="utf-8")
+    errors = check_summary_project_counts(9)
+    assert errors == ["README.md: project count 8 does not match index 9"]
+
+
+def test_main_turns_invalid_json_shape_into_validation_error(tmp_path, monkeypatch, capsys):
+    monkeypatch.setattr(_mod, "ROOT", tmp_path)
+    _setup_valid_repo(tmp_path)
+    (tmp_path / "learning-notes" / "owner__repo" / "progress.json").write_text(
+        "[]", encoding="utf-8"
+    )
+    assert _mod.main() == 1
+    assert "top-level JSON value must be an object" in capsys.readouterr().out
 
 
 # ---------------------------------------------------------------------------

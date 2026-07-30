@@ -22,9 +22,7 @@ import math
 import re
 import sys
 from collections import Counter
-from dataclasses import dataclass, field
-from typing import Any
-
+from dataclasses import dataclass
 
 # ---------------------------------------------------------------------------
 # Data types
@@ -100,6 +98,8 @@ def retrieve(
     Score every chunk by cosine similarity to the query and return
     the top-k results, highest score first.
     """
+    if top_k < 0:
+        raise ValueError("top_k must be non-negative")
     q_vec = tokenize(query)
     scored = [
         RetrievedChunk(chunk=chunk, score=cosine_sim(q_vec, vec))

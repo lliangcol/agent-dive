@@ -104,6 +104,11 @@ def run_agent_sdk(question: str, client: Any, *, verbose: bool = True) -> str:
     messages = [{"role": "user", "content": question}]
     for step in range(1, MAX_STEPS + 1):
         response = client.messages.create(model=..., tools=TOOL_DEFS, messages=messages)
-        if response.stop_reason == "end_turn":
-            return response.content[0].text
-        # Execute tool calls, append results to messages, continue loop
+        if response.stop_reason != "tool_use":
+            text = "\n".join(block.text for block in response.content if block.type == "text")
+            return text or f"[stopped: {response.stop_reason}]"
+        # Execute every tool_use and mark failed results with is_error=true
+        # Append assistant content and user/tool_result messages, then continue
+```
+
+The loop continues only while `stop_reason == "tool_use"`. Any other stop reason, including `end_turn`, `max_tokens`, `stop_sequence`, or refusal, returns immediately so the client never constructs consecutive invalid assistant messages. Tool exceptions and unknown tools set `is_error: true` on their `tool_result` blocks.

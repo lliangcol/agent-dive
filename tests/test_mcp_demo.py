@@ -48,9 +48,13 @@ class TestCoerce:
     def test_bool_from_string_false(self):
         assert mcp._coerce("false", "boolean") is False
 
-    def test_unknown_type_passthrough(self):
-        obj = {"x": 1}
-        assert mcp._coerce(obj, "array") is obj
+    def test_container_type_mismatch_rejected_directly(self):
+        with pytest.raises(ValueError, match="expected array"):
+            mcp._coerce({"x": 1}, "array")
+
+    def test_unknown_type_rejected_directly(self):
+        with pytest.raises(ValueError, match="unsupported schema type"):
+            mcp._coerce("x", "mystery")
 
 
 class TestValidateInput:
@@ -97,6 +101,65 @@ class TestValidateInput:
         schema = {"properties": {"flag": {"type": "boolean"}}, "required": ["flag"]}
         r = mcp.validate_input(schema, {"flag": "false"})
         assert r["flag"] is False
+
+    def test_invalid_boolean_string_rejected(self):
+        schema = {"properties": {"flag": {"type": "boolean"}}, "required": ["flag"]}
+        with pytest.raises(ValueError, match="invalid boolean string"):
+            mcp.validate_input(schema, {"flag": "maybe"})
+
+    def test_fractional_number_rejected_for_integer(self):
+        schema = {"properties": {"count": {"type": "integer"}}, "required": ["count"]}
+        with pytest.raises(ValueError, match="non-integral number"):
+            mcp.validate_input(schema, {"count": 1.5})
+
+    def test_boolean_rejected_for_integer(self):
+        schema = {"properties": {"count": {"type": "integer"}}, "required": ["count"]}
+        with pytest.raises(ValueError, match="boolean is not an integer"):
+            mcp.validate_input(schema, {"count": True})
+
+    def test_boolean_rejected_for_number(self):
+        schema = {"properties": {"value": {"type": "number"}}, "required": ["value"]}
+        with pytest.raises(ValueError, match="boolean is not a number"):
+            mcp.validate_input(schema, {"value": False})
+
+    def test_enum_value_is_enforced(self):
+        schema = {
+            "properties": {"units": {"type": "string", "enum": ["celsius"]}},
+            "required": ["units"],
+        }
+        with pytest.raises(ValueError, match="must be one of"):
+            mcp.validate_input(schema, {"units": "kelvin"})
+
+    @pytest.mark.parametrize(
+        ("schema_type", "value"),
+        [("array", "not-an-array"), ("object", ["not", "an", "object"])],
+    )
+    def test_container_type_mismatch_rejected(self, schema_type, value):
+        schema = {
+            "properties": {"value": {"type": schema_type}},
+            "required": ["value"],
+        }
+        with pytest.raises(ValueError, match=f"expected {schema_type}"):
+            mcp.validate_input(schema, {"value": value})
+
+    def test_container_types_pass_when_valid(self):
+        schema = {
+            "properties": {
+                "items": {"type": "array"},
+                "metadata": {"type": "object"},
+            },
+            "required": ["items", "metadata"],
+        }
+        raw = {"items": [1, 2], "metadata": {"source": "demo"}}
+        assert mcp.validate_input(schema, raw) == raw
+
+    def test_unknown_schema_type_rejected(self):
+        schema = {
+            "properties": {"value": {"type": "mystery"}},
+            "required": ["value"],
+        }
+        with pytest.raises(ValueError, match="unsupported schema type"):
+            mcp.validate_input(schema, {"value": "x"})
 
     def test_bool_passthrough(self):
         schema = {"properties": {"flag": {"type": "boolean"}}, "required": ["flag"]}
@@ -168,16 +231,20 @@ class TestCalculate:
         r = mcp._calculate("pi")
         assert abs(r["result"] - math.pi) < 1e-9
 
+    def test_e_and_unary_operators(self):
+        r = mcp._calculate("-e + +2")
+        assert r["result"] == pytest.approx(-math.e + 2)
+
     def test_expression_key_returned(self):
         r = mcp._calculate("1 + 1")
         assert r["expression"] == "1 + 1"
 
     def test_import_blocked(self):
-        with pytest.raises(ValueError, match="unsafe characters"):
+        with pytest.raises(ValueError, match="invalid expression"):
             mcp._calculate("import os")
 
     def test_semicolon_blocked(self):
-        with pytest.raises(ValueError, match="unsafe characters"):
+        with pytest.raises(ValueError, match="invalid expression"):
             mcp._calculate("1; 2")
 
     def test_invalid_expression_raises(self):
@@ -187,6 +254,46 @@ class TestCalculate:
     def test_combined_expression(self):
         r = mcp._calculate("sqrt(16) + 2 ** 3")
         assert abs(r["result"] - 12.0) < 1e-9
+
+    def test_empty_expression_rejected(self):
+        with pytest.raises(ValueError, match="must not be empty"):
+            mcp._calculate("   ")
+
+    def test_long_expression_rejected(self):
+        with pytest.raises(ValueError, match="exceeds 200 characters"):
+            mcp._calculate("1" * 201)
+
+    def test_large_exponent_rejected(self):
+        with pytest.raises(ValueError, match="exponent exceeds"):
+            mcp._calculate("2 ** 101")
+
+    def test_unsupported_operator_rejected(self):
+        with pytest.raises(ValueError, match="unsupported expression element"):
+            mcp._calculate("5 % 2")
+
+    def test_unsupported_constant_rejected(self):
+        with pytest.raises(ValueError, match="unsupported constant"):
+            mcp._calculate("1j")
+
+    def test_unknown_name_rejected(self):
+        with pytest.raises(ValueError, match="unsupported expression element"):
+            mcp._calculate("pie")
+
+    def test_invalid_sqrt_call_rejected(self):
+        with pytest.raises(ValueError, match="unsupported expression element"):
+            mcp._calculate("sqrt(1, 2)")
+
+    def test_division_by_zero_rejected(self):
+        with pytest.raises(ValueError, match="invalid expression"):
+            mcp._calculate("1 / 0")
+
+    def test_non_finite_result_rejected(self):
+        with pytest.raises(ValueError, match="result must be finite"):
+            mcp._calculate("1e309")
+
+    def test_complex_result_rejected(self):
+        with pytest.raises(ValueError, match="result must be a real number"):
+            mcp._calculate("(-1) ** 0.5")
 
 
 # ---------------------------------------------------------------------------
@@ -315,6 +422,11 @@ class TestMcpCall:
         import json as _json
         data = _json.loads(r["content"][0]["text"])
         assert data["units"] == "fahrenheit"
+
+    def test_invalid_units_rejected_via_mcp(self):
+        r = mcp.mcp_call("get_weather", {"city": "Beijing", "units": "kelvin"})
+        assert r["ok"] is False
+        assert "must be one of" in r["error"]["message"]
 
 
 # ---------------------------------------------------------------------------

@@ -14,9 +14,10 @@ from __future__ import annotations
 
 import sys
 import time
-from dataclasses import dataclass, field
-from typing import Any, Callable
-
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Param and ToolSpec
@@ -37,6 +38,18 @@ class ToolSpec:
     params: list[Param]
     fn: Callable[..., Any]
     safe: bool = True  # read-only / non-destructive
+
+
+def _snapshot(value: Any) -> Any:
+    """Deep-copy a log value, falling back to a stable representation."""
+    try:
+        return deepcopy(value)
+    except Exception:
+        return repr(value)
+
+
+def _snapshot_record(record: dict[str, Any]) -> dict[str, Any]:
+    return {key: _snapshot(value) for key, value in record.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -64,24 +77,29 @@ class ToolRegistry:
         The call is appended to the internal log regardless of outcome.
         """
         t0 = time.monotonic()
-        record: dict[str, Any] = {"tool": name, "args": args}
+        record: dict[str, Any] = {
+            "tool": name,
+            "args": _snapshot(args),
+        }
         try:
+            if not isinstance(args, dict):
+                raise TypeError(f"args must be a dict, got {type(args).__name__}")
             spec = self._tools.get(name)
             if spec is None:
                 raise KeyError(f"unknown tool {name!r}")
             validated = _validate_args(spec, args)
             record["result"] = spec.fn(**validated)
             record["ok"] = True
-        except Exception as exc:  # noqa: BLE001
+        except Exception as exc:
             record["ok"] = False
             record["result"] = {"error": str(exc), "type": type(exc).__name__}
         record["latency_ms"] = round((time.monotonic() - t0) * 1000, 2)
-        self._log.append(record)
+        self._log.append(_snapshot_record(record))
         return record
 
     def log(self) -> list[dict[str, Any]]:
         """Return a copy of all recorded call entries."""
-        return list(self._log)
+        return [_snapshot_record(record) for record in self._log]
 
 
 def _validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
@@ -90,6 +108,11 @@ def _validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
 
     Raises TypeError for missing required params or type-coercion failures.
     """
+    known_params = {param.name for param in spec.params}
+    unexpected = sorted(set(args) - known_params)
+    if unexpected:
+        raise TypeError(f"unexpected params: {unexpected}")
+
     out: dict[str, Any] = {}
     for p in spec.params:
         if p.name not in args:
@@ -97,7 +120,12 @@ def _validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
                 raise TypeError(f"missing required param {p.name!r}")
             continue
         try:
-            out[p.name] = p.type_(args[p.name])
+            value = args[p.name]
+            if p.type_ in {int, float} and isinstance(value, bool):
+                raise ValueError("boolean is not a number")
+            if p.type_ is int and isinstance(value, float) and not value.is_integer():
+                raise ValueError("fractional number cannot be coerced to int")
+            out[p.name] = p.type_(value)
         except (ValueError, TypeError) as exc:
             raise TypeError(
                 f"param {p.name!r}: expected {p.type_.__name__}, "
@@ -124,6 +152,8 @@ def _word_count(text: str) -> int:
 
 def _truncate(text: str, max_chars: int) -> str:
     n = int(max_chars)
+    if n < 0:
+        raise ValueError("max_chars must be non-negative")
     return text[:n] + ("..." if len(text) > n else "")
 
 

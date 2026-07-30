@@ -2,7 +2,7 @@
 
 This is the quick start page for AgentDive. For the complete usage path, collection process, evidence rules and AI Agent takeover method, see [USAGE.md](USAGE.en.md).
 
-AgentDive has currently collected 8 high-star AI Agent-related projects, but these materials are still in the first round of deep dive and quality management stages. Do not consider a project to be fully run or `study-ready` unless the project evidence file is explicitly marked as run-verified.
+AgentDive has currently collected 9 high-star AI Agent-related projects, but these materials are still in the first round of deep dive and quality management stages. Do not consider a project to be fully run or `study-ready` unless the project evidence file is explicitly marked as run-verified.
 
 ## Learner’s first step
 

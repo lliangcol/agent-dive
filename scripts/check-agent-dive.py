@@ -8,7 +8,6 @@ import re
 import sys
 from pathlib import Path
 
-
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -108,11 +107,14 @@ VERIFICATION_ALLOWED_BY_FIELD = {
 def load_json(path: Path) -> dict:
     try:
         with path.open("r", encoding="utf-8") as handle:
-            return json.load(handle)
+            data = json.load(handle)
     except json.JSONDecodeError as exc:
         raise ValueError(
             f"{_rel(path)}:{exc.lineno}:{exc.colno}: invalid JSON: {exc.msg}"
         ) from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{_rel(path)}: top-level JSON value must be an object")
+    return data
 
 
 def parse_projects_index() -> list[dict]:
@@ -132,7 +134,10 @@ def parse_projects_index() -> list[dict]:
         cells = [cell.strip() for cell in line.strip("|").split("|")]
         if len(cells) < 9 or not cells[1].startswith("https://github.com/"):
             continue
-        owner, repo = cells[1].removeprefix("https://github.com/").split("/", 1)
+        github_parts = cells[1].removeprefix("https://github.com/").strip("/").split("/")
+        if len(github_parts) != 2 or not all(github_parts):
+            continue
+        owner, repo = github_parts
         rows.append(
             {
                 "name": cells[0],
@@ -285,8 +290,9 @@ def check_project(row: dict, learning_row: dict | None) -> list[str]:
         errors.append(f"{project_id}: meta collect_level mismatch")
     if meta.get("status") != row["status"]:
         errors.append(f"{project_id}: meta status does not match PROJECTS.md")
-    if meta.get("status") not in VALID_PROJECT_STATUSES:
-        errors.append(f"{project_id}: invalid meta status {meta.get('status')!r}")
+    meta_status = meta.get("status")
+    if not isinstance(meta_status, str) or meta_status not in VALID_PROJECT_STATUSES:
+        errors.append(f"{project_id}: invalid meta status {meta_status!r}")
     if progress.get("project_id") != project_id:
         errors.append(f"{project_id}: progress project_id mismatch")
     if progress.get("project_name") != row["name"]:
@@ -295,8 +301,9 @@ def check_project(row: dict, learning_row: dict | None) -> list[str]:
         errors.append(f"{project_id}: progress github_url mismatch")
     if progress.get("current_stage") != row["status"]:
         errors.append(f"{project_id}: progress current_stage does not match PROJECTS.md")
-    if progress.get("status") not in VALID_PROGRESS_STATUSES:
-        errors.append(f"{project_id}: invalid progress status {progress.get('status')!r}")
+    progress_status = progress.get("status")
+    if not isinstance(progress_status, str) or progress_status not in VALID_PROGRESS_STATUSES:
+        errors.append(f"{project_id}: invalid progress status {progress_status!r}")
     for field in ("runtime", "source", "diagram", "notes"):
         if row[field] not in VALID_INDEX_MARKERS:
             errors.append(f"{project_id}: invalid PROJECTS.md {field} marker {row[field]!r}")
@@ -311,9 +318,21 @@ def check_project(row: dict, learning_row: dict | None) -> list[str]:
     evidence = meta.get("evidence", {})
     if not isinstance(source_snapshot, dict) or "commit" not in source_snapshot:
         errors.append(f"{project_id}: source_snapshot.commit missing")
+        source_snapshot = {}
+    commit = source_snapshot.get("commit")
+    if "commit" in source_snapshot and not (
+        isinstance(commit, str) and re.fullmatch(r"[0-9a-f]{40}", commit)
+    ):
+        errors.append(f"{project_id}: source_snapshot.commit must be a 40-character lowercase SHA")
+    if not isinstance(verification, dict):
+        errors.append(f"{project_id}: verification must be an object")
+        verification = {}
+    if not isinstance(evidence, dict):
+        errors.append(f"{project_id}: evidence must be an object")
+        evidence = {}
     for key, allowed_values in VERIFICATION_ALLOWED_BY_FIELD.items():
         value = verification.get(key)
-        if value not in allowed_values:
+        if not isinstance(value, str) or value not in allowed_values:
             errors.append(f"{project_id}: invalid verification.{key} {value!r}")
     expected_evidence = str(evidence_path.relative_to(ROOT)).replace("\\", "/")
     if evidence.get("evidence_file") != expected_evidence:
@@ -330,6 +349,10 @@ def check_project(row: dict, learning_row: dict | None) -> list[str]:
             f"{project_id}: progress task count {progress.get('completed_tasks')}/{progress.get('total_tasks')} "
             f"does not match TODO {done}/{total}"
         )
+    if progress.get("status") == "not_started" and done > 0:
+        errors.append(f"{project_id}: progress status not_started requires zero completed tasks")
+    if progress.get("status") == "completed" and (total == 0 or done != total):
+        errors.append(f"{project_id}: progress status completed requires all tasks completed")
     if learning_row is not None:
         expected_progress = f"{done}/{total}"
         if learning_row.get("progress") != expected_progress:
@@ -391,6 +414,94 @@ def check_placeholders() -> list[str]:
     return errors
 
 
+def check_markdown_fences() -> list[str]:
+    """Report malformed headings and unclosed fences outside source materials."""
+    errors: list[str] = []
+    fence_pattern = re.compile(r"^\s*(`{3,}|~{3,})")
+    for path in ROOT.rglob("*.md"):
+        relative = path.relative_to(ROOT)
+        top_level = relative.parts[0]
+        if top_level == "docs" or (top_level.startswith(".") and top_level != ".github"):
+            continue
+        active: tuple[str, int, int] | None = None
+        for line_number, line in enumerate(
+            path.read_text(encoding="utf-8-sig").splitlines(), 1
+        ):
+            if active is None:
+                match = fence_pattern.match(line)
+                if match:
+                    marker = match.group(1)
+                    active = (marker[0], len(marker), line_number)
+                elif re.match(r"^#{1,6}[^#\s]", line):
+                    errors.append(
+                        f"{relative}:{line_number}: ATX heading requires a space after #"
+                    )
+                continue
+            marker_char, marker_length, _ = active
+            if re.fullmatch(rf"\s*{re.escape(marker_char)}{{{marker_length},}}\s*", line):
+                active = None
+        if active is not None:
+            errors.append(
+                f"{relative}:{active[2]}: unclosed fenced code block"
+            )
+    return errors
+
+
+def check_bilingual_indexes(rows: list[dict]) -> list[str]:
+    """Ensure English top-level indexes contain every canonical project."""
+    errors: list[str] = []
+    projects_en = ROOT / "PROJECTS.en.md"
+    if projects_en.is_file():
+        text = projects_en.read_text(encoding="utf-8")
+        for row in rows:
+            if row["github_url"] not in text:
+                errors.append(f"{row['project_id']}: missing PROJECTS.en.md row")
+    progress_en = ROOT / "LEARNING_PROGRESS.en.md"
+    if progress_en.is_file():
+        text = progress_en.read_text(encoding="utf-8")
+        for row in rows:
+            if row["project_id"] not in text:
+                errors.append(f"{row['project_id']}: missing LEARNING_PROGRESS.en.md row")
+    return errors
+
+
+def check_unindexed_directories(rows: list[dict]) -> list[str]:
+    """Report project and learning-note directories absent from PROJECTS.md."""
+    errors: list[str] = []
+    expected_project_dirs = {(row["category"], row["project_id"]) for row in rows}
+    project_ids = {row["project_id"] for row in rows}
+    for path in (ROOT / "projects").glob("*/*"):
+        identity = (path.parent.name, path.name)
+        if path.is_dir() and "__" in path.name and identity not in expected_project_dirs:
+            errors.append(f"{path.relative_to(ROOT)}: directory has no PROJECTS.md entry")
+    for path in (ROOT / "learning-notes").glob("*"):
+        if path.is_dir() and "__" in path.name and path.name not in project_ids:
+            errors.append(f"{path.relative_to(ROOT)}: directory has no PROJECTS.md entry")
+    return errors
+
+
+def check_summary_project_counts(expected: int) -> list[str]:
+    """Check project-count claims in current-status entry documents."""
+    errors: list[str] = []
+    checks = {
+        "README.md": re.compile(r"已经收录\s*(\d+)\s*个"),
+        "START_HERE.md": re.compile(r"已经收录\s*(\d+)\s*个"),
+        "README.en.md": re.compile(r"collected\s+(\d+)\s+high-star", re.IGNORECASE),
+        "START_HERE.en.md": re.compile(r"collected\s+(\d+)\s+high-star", re.IGNORECASE),
+        "OPTIMIZATION_SUMMARY.md": re.compile(r"项目校验通过\s*\|\s*(\d+)\s*个"),
+    }
+    for filename, pattern in checks.items():
+        path = ROOT / filename
+        if not path.is_file():
+            continue
+        match = pattern.search(path.read_text(encoding="utf-8"))
+        if match and int(match.group(1)) != expected:
+            errors.append(
+                f"{filename}: project count {match.group(1)} does not match index {expected}"
+            )
+    return errors
+
+
 def main() -> int:
     errors: list[str] = []
     rows = parse_projects_index()
@@ -404,11 +515,18 @@ def main() -> int:
             errors.append(f"{project_id}: duplicate PROJECTS.md row")
             continue
         seen.add(project_id)
-        errors.extend(check_project(row, learning_rows.get(project_id)))
+        try:
+            errors.extend(check_project(row, learning_rows.get(project_id)))
+        except ValueError as exc:
+            errors.append(str(exc))
     extra_learning_rows = set(learning_rows) - seen
     for project_id in sorted(extra_learning_rows):
         errors.append(f"{project_id}: LEARNING_PROGRESS.md row has no PROJECTS.md entry")
     errors.extend(check_placeholders())
+    errors.extend(check_markdown_fences())
+    errors.extend(check_bilingual_indexes(rows))
+    errors.extend(check_unindexed_directories(rows))
+    errors.extend(check_summary_project_counts(len(rows)))
 
     if errors:
         print("AgentDive check failed:")

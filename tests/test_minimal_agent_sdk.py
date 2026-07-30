@@ -113,12 +113,15 @@ def test_end_turn_immediately_returns_text():
 
 
 def test_tool_then_end_turn():
+    client = _client(_tool_use("add", {"a": 3.0, "b": 4.0}), _end_turn("The sum is 7.0."))
     result = run_agent_sdk(
         "What is 3 + 4?",
-        _client(_tool_use("add", {"a": 3.0, "b": 4.0}), _end_turn("The sum is 7.0.")),
+        client,
         verbose=False,
     )
     assert result == "The sum is 7.0."
+    tool_result = client.messages.create.call_args_list[1].kwargs["messages"][-1]["content"][0]
+    assert tool_result["is_error"] is False
 
 
 def test_word_count_tool_then_end_turn():
@@ -135,12 +138,15 @@ def test_word_count_tool_then_end_turn():
 
 def test_unknown_tool_returns_error_in_tool_result():
     """Unknown tool names produce an error string; agent continues to end_turn."""
+    client = _client(_tool_use("nonexistent_tool", {}), _end_turn("fallback"))
     result = run_agent_sdk(
         "?",
-        _client(_tool_use("nonexistent_tool", {}), _end_turn("fallback")),
+        client,
         verbose=False,
     )
     assert result == "fallback"
+    tool_result = client.messages.create.call_args_list[1].kwargs["messages"][-1]["content"][0]
+    assert tool_result["is_error"] is True
 
 
 def test_tool_exception_is_caught():
@@ -151,14 +157,17 @@ def test_tool_exception_is_caught():
     original_fn = TOOLS["add"]["fn"]
     TOOLS["add"]["fn"] = lambda **_: (_ for _ in ()).throw(ValueError("boom"))
     try:
+        client = _client(_tool_use("add", {"a": 1, "b": 2}), _end_turn("handled"))
         result = run_agent_sdk(
             "?",
-            _client(_tool_use("add", {"a": 1, "b": 2}), _end_turn("handled")),
+            client,
             verbose=False,
         )
     finally:
         TOOLS["add"]["fn"] = original_fn
     assert result == "handled"
+    tool_result = client.messages.create.call_args_list[1].kwargs["messages"][-1]["content"][0]
+    assert tool_result["is_error"] is True
 
 
 def test_max_steps_sentinel(monkeypatch):
@@ -181,6 +190,35 @@ def test_end_turn_with_no_text_block():
     resp.content = [block]
     result = run_agent_sdk("?", _client(resp), verbose=False)
     assert result == "(no text in response)"
+
+
+def test_non_tool_stop_reason_returns_without_invalid_loop():
+    block = MagicMock()
+    block.type = "image"
+    resp = MagicMock()
+    resp.stop_reason = "max_tokens"
+    resp.content = [block]
+    client = _client(resp)
+    assert run_agent_sdk("?", client, verbose=False) == "[stopped: max_tokens]"
+    assert client.messages.create.call_count == 1
+
+
+def test_non_tool_stop_reason_preserves_text():
+    resp = _end_turn("partial response")
+    resp.stop_reason = "stop_sequence"
+    assert run_agent_sdk("?", _client(resp), verbose=False) == "partial response"
+
+
+def test_tool_use_without_client_calls_stops_cleanly():
+    block = MagicMock()
+    block.type = "text"
+    block.text = "no tool block"
+    resp = MagicMock()
+    resp.stop_reason = "tool_use"
+    resp.content = [block]
+    assert run_agent_sdk("?", _client(resp), verbose=False) == (
+        "[tool_use response contained no client tool calls]"
+    )
 
 
 def test_verbose_prints_tool_call(capsys):

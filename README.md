@@ -24,7 +24,7 @@ AgentDive 不追求堆链接，也不按 Star 数简单排序。每个被收录�
 
 ## 当前状态
 
-当前为早期公开准备、首批样例和质量治理建设阶段，主分支为 `main`。本仓库已经收录 8 个高星 AI Agent 相关项目，并生成了首轮项目精读、图解、Learning Todo List 和学习笔记骨架；但这些项目大多仍处于 `analyzing` 状态，尚未形成完整的 `study-ready` 样例。
+当前为早期公开准备、首批样例和质量治理建设阶段，主分支为 `main`。本仓库已经收录 9 个高星 AI Agent 相关项目，并生成了首轮项目精读、图解、Learning Todo List 和学习笔记骨架；但这些项目大多仍处于 `analyzing` 状态，尚未形成完整的 `study-ready` 样例。
 
 除非项目目录下的 `evidence.md` 明确记录了真实运行、测试或源码验证证据，否则不要把“已生成文档”理解为“已跑通项目”。当前优化重点是统一元数据、补齐证据文件、修正学习任务数量漂移，并建立 AI Agent 可连续执行的学习闭环。
 
@@ -55,7 +55,7 @@ AgentDive 不追求堆链接，也不按 Star 数简单排序。每个被收录�
 | `projects/` | 按分类收录的项目精读资料 |
 | `learning-notes/` | 按项目隔离的个人学习笔记 |
 | `comparisons/` | 跨项目和生态对比 |
-| `examples/` | 后续示例工程规划 |
+| `examples/` | 可运行的 Agent、工具调用、RAG、MCP 风格示例及后续集成规划 |
 | `assets/` | AgentDive 自身图解和公共素材 |
 | `scripts/` | 轻量流程说明和后续自动化入口 |
 | `PROJECTS.md` | 项目收录索引 |

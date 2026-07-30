@@ -69,12 +69,13 @@ def model(context: list[dict]) -> dict:
     )
     # Route to "add" when the input looks like an arithmetic expression
     if "+" in user_text:
-        nums = re.findall(r"\d+(?:\.\d+)?", user_text)
+        nums = re.findall(r"[-+]?\d+(?:\.\d+)?", user_text)
         if len(nums) >= 2:
             return {"tool": "add", "args": {"a": float(nums[0]), "b": float(nums[1])}}
     # Route to "word_count" when the user asks for a word count
     if "word" in user_text.lower() and "count" in user_text.lower():
-        return {"tool": "word_count", "args": {"text": user_text}}
+        text = user_text.split(":", 1)[1].strip() if ":" in user_text else user_text
+        return {"tool": "word_count", "args": {"text": text}}
     # Fall back to finishing with an explicit "unknown" answer
     return {"tool": "finish", "args": {"answer": f"(unknown: {user_text!r})"}}
 
@@ -102,7 +103,7 @@ def run_agent(question: str, *, verbose: bool = True) -> str:
         else:
             try:
                 result = TOOLS[tool_name]["fn"](**args)
-            except Exception as exc:  # noqa: BLE001
+            except Exception as exc:
                 result = f"[error: {exc}]"
 
         context.append({"role": "tool", "tool": tool_name, "result": result})

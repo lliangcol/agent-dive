@@ -80,8 +80,10 @@ registry.log()
 ## Design notes
 
 - **Param validation**: each `Param` declares a type and `required` flag; `_validate_args()` handles type coercion and missing-key checks
+- **Strict parameter names**: undeclared arguments are returned as `TypeError` records instead of being silently ignored
 - **Error isolation**: any exception is caught and converted to `{"error": ..., "type": ...}` — subsequent calls are unaffected
-- **Call log**: every `execute()` appends an entry regardless of outcome; `log()` returns a copy to prevent external mutation
+- **Call log**: every `execute()` appends a snapshot; `log()` returns deep copies, with non-copyable values reduced to `repr`
+- **Truncation boundary**: `max_chars` must be a non-negative integer
 - **`safe` flag**: `ToolSpec.safe=True` marks read-only / non-destructive tools — reserved for future permission checks
 - **`build_registry()`**: factory function, convenient for tests and extension
 

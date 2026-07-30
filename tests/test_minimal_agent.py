@@ -80,6 +80,12 @@ def test_model_routes_addition():
     assert action["args"]["b"] == 20.0
 
 
+def test_model_routes_negative_addition():
+    ctx = [{"role": "user", "content": "What is -3 + 4?"}]
+    action = model(ctx)
+    assert action["args"] == {"a": -3.0, "b": 4.0}
+
+
 def test_model_routes_word_count():
     ctx = [{"role": "user", "content": "word count this text for me"}]
     action = model(ctx)
@@ -125,8 +131,7 @@ def test_run_agent_addition_end_to_end():
 
 def test_run_agent_word_count_end_to_end():
     result = run_agent("word count: hello world foo bar", verbose=False)
-    assert result.isdigit()
-    assert int(result) > 0
+    assert result == "4"
 
 
 def test_run_agent_unknown_returns_string():

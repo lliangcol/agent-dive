@@ -6,6 +6,7 @@ import importlib.util
 import runpy
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -132,6 +133,41 @@ def test_execute_missing_required_param_returns_error_passback():
     assert "missing required param" in r["result"]["error"]
 
 
+def test_execute_unexpected_param_returns_error_passback():
+    reg = build_registry()
+    r = reg.execute("add", {"a": 1, "b": 2, "ignored": 3})
+    assert r["ok"] is False
+    assert "unexpected params" in r["result"]["error"]
+
+
+def test_execute_rejects_negative_truncate_length():
+    reg = build_registry()
+    r = reg.execute("truncate", {"text": "hello", "max_chars": -1})
+    assert r["ok"] is False
+    assert "non-negative" in r["result"]["error"]
+
+
+@pytest.mark.parametrize(
+    ("tool_name", "args"),
+    [
+        ("add", {"a": True, "b": 1}),
+        ("truncate", {"text": "hello", "max_chars": 1.5}),
+    ],
+)
+def test_execute_rejects_lossy_numeric_coercion(tool_name, args):
+    record = build_registry().execute(tool_name, args)
+    assert record["ok"] is False
+    assert record["result"]["type"] == "TypeError"
+
+
+def test_execute_non_dict_args_returns_error_and_is_logged():
+    registry = build_registry()
+    record = registry.execute("add", [1, 2])  # type: ignore[arg-type]
+    assert record["ok"] is False
+    assert "args must be a dict" in record["result"]["error"]
+    assert registry.log()[0] == record
+
+
 # ---------------------------------------------------------------------------
 # Logging
 # ---------------------------------------------------------------------------
@@ -165,6 +201,28 @@ def test_log_returns_copy_not_reference():
     snapshot = reg.log()
     snapshot.append({"dummy": True})
     assert len(reg.log()) == 1  # internal log not modified
+
+
+def test_log_returns_deep_copy_and_return_record_isolated():
+    reg = build_registry()
+    record = reg.execute("add", {"a": 1, "b": 2})
+    record["args"]["a"] = 999
+    snapshot = reg.log()
+    snapshot[0]["args"]["b"] = 999
+    assert reg.log()[0]["args"] == {"a": 1, "b": 2}
+
+
+def test_log_handles_non_copyable_tool_result():
+    reg = ToolRegistry()
+    reg.register(ToolSpec(
+        name="lock",
+        description="Return a non-copyable object.",
+        params=[],
+        fn=threading.Lock,
+    ))
+    record = reg.execute("lock", {})
+    assert record["ok"] is True
+    assert isinstance(reg.log()[0]["result"], str)
 
 
 def test_failed_call_still_logged():

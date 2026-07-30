@@ -13,6 +13,7 @@ The project directory ID uses `owner__repo` generated from the GitHub source, fo
 | Caveman | https://github.com/JuliusBrussee/caveman | agentic-coding | Level B | analyzing | no | partial | partial | yes | 2026-06-11 |
 | RTK | https://github.com/rtk-ai/rtk | agentic-coding | Level B | analyzing | no | partial | partial | yes | 2026-06-11 |
 | Claude HUD | https://github.com/jarrodwatts/claude-hud | agentic-coding | Level B | analyzing | no | partial | partial | yes | 2026-06-11 |
+| Ponytail | https://github.com/DietrichGebert/ponytail | agentic-coding | Level B | analyzing | no | partial | partial | yes | 2026-06-25 |
 | CodeGraph | https://github.com/colbymchenry/codegraph | mcp-tools | Level A | analyzing | yes | partial | yes | yes | 2026-06-11 |
 
 ## Field description
@@ -20,4 +21,4 @@ The project directory ID uses `owner__repo` generated from the GitHub source, fo
 - Classification: `agent-frameworks`, `agentic-coding`, `rag-agents`, `mcp-tools`, `multi-agent`, `evaluation-observability`, `product-agents`.
 - Collect levels: Level A deep collect, Level B standard collect, Level C light collect, Level D no collect yet.
 - Current status: `candidate`, `triaging`, `accepted`, `analyzing`, `documented`, `diagrammed`, `study-ready`, `in-study`, `completed`, `archived`.
-- Whether it runs through, source code analysis, diagrams, and learning notes: use `是`, `否`, `部分` or `不适用`.
+- Runtime, source analysis, diagrams, and learning-note markers use `yes`, `no`, `partial`, or `not applicable`.
